@@ -2,6 +2,26 @@
   "name": "Classroom: course summary PDF",
   "nodes": [
     {
+      "id": "a4000000-0000-4a00-8a00-000000000020",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
       "parameters": {},
       "id": "a4000000-0000-4a00-8a00-000000000001",
       "name": "Click to test",
@@ -9,7 +29,7 @@
       "typeVersion": 1,
       "position": [
         0,
-        0
+        180
       ]
     },
     {
@@ -102,7 +122,7 @@
           "parameters": [
             {
               "name": "pageSize",
-              "value": "20"
+              "value": "100"
             }
           ]
         },
@@ -125,7 +145,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "// Write part of a file name here to choose what to summarise.\nconst WANTED = 'part-of-the-file-name';\n\nconst courses = $('Only this school year').all();\nconst files = [];\n\n$input.all().forEach((answer, i) => {\n  for (const post of answer.json.courseWorkMaterial ?? []) {\n    for (const material of post.materials ?? []) {\n      const file = material.driveFile?.driveFile;\n      if (file && /\\.pdf$/i.test(file.title ?? '')) {\n        files.push({ json: { fileId: file.id, fileName: file.title, course: courses[i].json.name, title: post.title, link: post.alternateLink } });\n      }\n    }\n  }\n});\n\nconst found = files.find((f) => f.json.fileName.includes(WANTED));\nif (!found) throw new Error('No PDF found with \"' + WANTED + '\" in its name. ' + files.length + ' PDFs were available.');\nreturn [found];"
+        "jsCode": "// Chooses the PDF to summarise in this run: one per run, so a failure never affects the others.\nconst TEST_FILE = ''; // For \"Click to test\" only: part of a file name, or '' for the newest PDF.\nconst MAX_TRIES = 5;                  // Stop trying a PDF after 5 failed runs.\nconst MAX_AGE_DAYS = 30;              // Ignore anything posted longer ago than this.\n\nconst courses = $('Only this school year').all();\nconst files = [];\n\n$input.all().forEach((answer, i) => {\n  for (const post of answer.json.courseWorkMaterial ?? []) {\n    for (const material of post.materials ?? []) {\n      const file = material.driveFile?.driveFile;\n      if (file && /\\.pdf$/i.test(file.title ?? '') && !files.some((f) => f.fileId === file.id)) {\n        files.push({ fileId: file.id, fileName: file.title, course: courses[i].json.name, title: post.title, link: post.alternateLink, postedAt: post.updateTime ?? post.creationTime });\n      }\n    }\n  }\n});\nfiles.sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt)); // oldest first\n\nif ($('Click to test').isExecuted) {\n  const found = files.filter((f) => f.fileName.includes(TEST_FILE)).at(-1);\n  if (!found) throw new Error('No PDF found with \"' + TEST_FILE + '\" in its name. ' + files.length + ' PDFs were available.');\n  return [{ json: { ...found, isTest: true } }];\n}\n\n// n8n keeps this memory between timer runs. Manual tests never change it.\nconst memory = $getWorkflowStaticData('global');\n\n// First timer run: remember the PDFs that already exist, so only new ones are summarised.\nif (!memory.done) {\n  memory.done = Object.fromEntries(files.map((f) => [f.fileId, 'already there']));\n  memory.tries = {};\n  return [];\n}\n\nconst tries = memory.tries ?? {};\nconst oldest = Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000;\nconst waiting = files\n  .filter((f) => !memory.done[f.fileId] && (tries[f.fileId] ?? 0) < MAX_TRIES && Date.parse(f.postedAt) > oldest)\n  .sort((a, b) => (tries[a.fileId] ?? 0) - (tries[b.fileId] ?? 0)); // PDFs that failed before go last\nif (!waiting.length) return []; // Nothing new: the workflow stops here.\n\nconst next = waiting[0];\nmemory.tries = { ...tries, [next.fileId]: (tries[next.fileId] ?? 0) + 1 };\nreturn [{ json: { ...next, isTest: false } }];"
       },
       "id": "a4000000-0000-4a00-8a00-000000000006",
       "position": [
@@ -161,8 +181,11 @@
       "id": "a4000000-0000-4a00-8a00-000000000007",
       "position": [
         0,
-        260
-      ]
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "name": "Summarise with Gemini",
@@ -187,8 +210,11 @@
       "id": "a4000000-0000-4a00-8a00-000000000008",
       "position": [
         220,
-        260
-      ]
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "name": "Make the PDF",
@@ -200,7 +226,7 @@
       "id": "a4000000-0000-4a00-8a00-000000000009",
       "position": [
         440,
-        260
+        400
       ]
     },
     {
@@ -208,12 +234,12 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "// Change this address if you want the emails somewhere else.\nconst TO = 'your.email@example.com';\n\nconst base64 = (text) => Buffer.from(text, 'utf8').toString('base64');\n\n// Titles come from teachers, so we stop them from being read as HTML.\nconst safe = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n\n// Email subjects only allow plain letters, so accents and emoji are encoded in short pieces.\nconst encodeSubject = (text) => {\n  const pieces = [''];\n  for (const char of text.replace(/\\s+/g, ' ')) {\n    if (Buffer.byteLength(pieces.at(-1) + char) > 42) pieces.push('');\n    pieces[pieces.length - 1] += char;\n  }\n  return pieces.map((p) => '=?UTF-8?B?' + base64(p) + '?=').join('\\r\\n ');\n};\n\nconst { pdfName, pages, course, title, link } = $('Make the PDF').first().json;\nconst pdfBytes = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nconst lines = (text) => text.replace(/.{76}/g, '$&\\r\\n');\nconst subject = '📚 ' + course + ': ' + title;\nconst html = [\n  '<div style=\"font-family:Arial,sans-serif;font-size:16px;line-height:1.5\">',\n  '<p style=\"color:#555;margin:0\">' + safe(course) + '</p>',\n  '<h2 style=\"margin:4px 0 12px\">' + safe(title) + '</h2>',\n  '<p>The complete summary is in the attached PDF (' + pages + (pages > 1 ? ' pages' : ' page') + ').</p>',\n  '<p><a href=\"' + safe(link) + '\">Open the course in Google Classroom</a></p>',\n  '<p style=\"color:#777;font-size:13px\">Written by AI. Check it against your course before you learn it.</p>',\n  '</div>',\n].join('\\n');\n\n// An email with an attachment has several parts, separated by a boundary line.\nconst boundary = 'summary-' + Date.now();\nconst plainName = pdfName.normalize('NFD').replace(/[^\\x20-\\x7e]|[\"\\\\]/g, '');\nconst email = [\n  'To: ' + TO,\n  'Subject: ' + encodeSubject(subject),\n  'MIME-Version: 1.0',\n  'Content-Type: multipart/mixed; boundary=\"' + boundary + '\"',\n  '',\n  '--' + boundary,\n  'Content-Type: text/html; charset=\"UTF-8\"',\n  'Content-Transfer-Encoding: base64',\n  '',\n  lines(base64(html)),\n  '--' + boundary,\n  'Content-Type: application/pdf',\n  'Content-Transfer-Encoding: base64',\n  'Content-Disposition: attachment; filename=\"' + plainName + '\"; filename*=UTF-8\\'\\'' + encodeURIComponent(pdfName).replace(/'/g, '%27'),\n  '',\n  lines(pdfBytes.toString('base64')),\n  '--' + boundary + '--',\n  '',\n].join('\\r\\n');\n\nreturn [{ json: { subject, raw: Buffer.from(email, 'utf8').toString('base64url') } }];"
+        "jsCode": "// Change this address if you want the emails somewhere else.\nconst TO = 'your.email@example.com';\n\nconst base64 = (text) => Buffer.from(text, 'utf8').toString('base64');\n\n// Titles come from teachers, so we stop them from being read as HTML.\nconst safe = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n\n// Email subjects only allow plain letters, so accents and emoji are encoded in short pieces.\nconst encodeSubject = (text) => {\n  const pieces = [''];\n  for (const char of text.replace(/\\s+/g, ' ')) {\n    if (Buffer.byteLength(pieces.at(-1) + char) > 42) pieces.push('');\n    pieces[pieces.length - 1] += char;\n  }\n  return pieces.map((p) => '=?UTF-8?B?' + base64(p) + '?=').join('\\r\\n ');\n};\n\nconst { pdfName, pages, course, title, link } = $('Make the PDF').first().json;\nconst pdfBytes = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nconst lines = (text) => text.replace(/.{76}/g, '$&\\r\\n');\nconst { isTest } = $('Pick one PDF').first().json;\nconst subject = (isTest ? '[TEST] ' : '') + '📚 ' + course + ': ' + title;\nconst html = [\n  '<div style=\"font-family:Arial,sans-serif;font-size:16px;line-height:1.5\">',\n  '<p style=\"color:#555;margin:0\">' + safe(course) + '</p>',\n  '<h2 style=\"margin:4px 0 12px\">' + safe(title) + '</h2>',\n  '<p>The complete summary is in the attached PDF (' + pages + (pages > 1 ? ' pages' : ' page') + ').</p>',\n  '<p><a href=\"' + safe(link) + '\">Open the course in Google Classroom</a></p>',\n  '<p style=\"color:#777;font-size:13px\">Written by AI. Check it against your course before you learn it.</p>',\n  '</div>',\n].join('\\n');\n\n// An email with an attachment has several parts, separated by a boundary line.\nconst boundary = 'summary-' + Date.now();\nconst plainName = pdfName.normalize('NFD').replace(/[^\\x20-\\x7e]|[\"\\\\]/g, '');\nconst email = [\n  'To: ' + TO,\n  'Subject: ' + encodeSubject(subject),\n  'MIME-Version: 1.0',\n  'Content-Type: multipart/mixed; boundary=\"' + boundary + '\"',\n  '',\n  '--' + boundary,\n  'Content-Type: text/html; charset=\"UTF-8\"',\n  'Content-Transfer-Encoding: base64',\n  '',\n  lines(base64(html)),\n  '--' + boundary,\n  'Content-Type: application/pdf',\n  'Content-Transfer-Encoding: base64',\n  'Content-Disposition: attachment; filename=\"' + plainName + '\"; filename*=UTF-8\\'\\'' + encodeURIComponent(pdfName).replace(/'/g, '%27'),\n  '',\n  lines(pdfBytes.toString('base64')),\n  '--' + boundary + '--',\n  '',\n].join('\\r\\n');\n\nreturn [{ json: { subject, raw: Buffer.from(email, 'utf8').toString('base64url') } }];"
       },
       "id": "a4000000-0000-4a00-8a00-000000000010",
       "position": [
         660,
-        260
+        400
       ]
     },
     {
@@ -240,15 +266,28 @@
       "typeVersion": 4.2,
       "position": [
         880,
-        260
+        400
       ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
+    },
+    {
+      "id": "a4000000-0000-4a00-8a00-000000000021",
+      "name": "Remember this PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        400
+      ],
+      "parameters": {
+        "jsCode": "// Runs only after Gmail accepted the email. If an earlier step fails, the PDF is tried again next time.\nconst { fileId, fileName, isTest } = $('Pick one PDF').first().json;\n\nif (!isTest) {\n  const memory = $getWorkflowStaticData('global');\n  memory.done = { ...memory.done, [fileId]: new Date().toISOString() };\n  const { [fileId]: finished, ...others } = memory.tries ?? {};\n  memory.tries = others;\n}\n\nreturn [{ json: { fileName, remembered: !isTest } }];"
+      }
     }
   ],
   "connections": {
-    "Click to test": {
+    "Every 15 minutes": {
       "main": [
         [
           {
@@ -352,6 +391,28 @@
         [
           {
             "node": "Send with Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send with Gmail": {
+      "main": [
+        [
+          {
+            "node": "Remember this PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Click to test": {
+      "main": [
+        [
+          {
+            "node": "List my courses",
             "type": "main",
             "index": 0
           }
