@@ -1,0 +1,366 @@
+{
+  "name": "Classroom: new work alert",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000010",
+      "name": "Every 30 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a3000000-0000-4a00-8a00-000000000050",
+      "name": "Click to test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://classroom.googleapis.com/v1/courses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "courseStates",
+              "value": "ACTIVE"
+            },
+            {
+              "name": "studentId",
+              "value": "me"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000011",
+      "name": "List my courses",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "courses",
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000012",
+      "name": "One item per course",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f1",
+              "leftValue": "={{ $json.creationTime }}",
+              "rightValue": "2026-09-01T00:00:00Z",
+              "operator": {
+                "type": "dateTime",
+                "operation": "after"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000013",
+      "name": "Only this school year",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://classroom.googleapis.com/v1/courses/{{ $json.id }}/courseWork",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "pageSize",
+              "value": "20"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000014",
+      "name": "Get work to do",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// $input.all() = one answer from Google per course.\n// We turn them into one item per piece of work.\nconst courses = $('Only this school year').all();\nconst list = [];\n\n// True when you press \"Click to test\", false when the timer starts the workflow.\nconst isTest = $('Click to test').isExecuted;\n\n$input.all().forEach((answer, i) => {\n  for (const work of answer.json.courseWork ?? []) {\n    let due = 'no due date';\n    if (work.dueDate) {\n      // Google gives the due date in UTC, so we convert it to Tunis time.\n      const { year, month, day } = work.dueDate;\n      const { hours = 0, minutes = 0 } = work.dueTime ?? {};\n      due = DateTime.utc(year, month, day, hours, minutes).setZone('Africa/Tunis').toFormat('dd/MM/yyyy HH:mm');\n    }\n    list.push({ json: {\n      id: work.id,\n      course: courses[i].json.name,\n      title: work.title,\n      due,\n      link: work.alternateLink,\n      createdAt: work.creationTime,\n      isTest,\n    } });\n  }\n});\n\n// A test sends only the most recent work, even if it is old.\nif (isTest) {\n  list.sort((a, b) => b.json.createdAt.localeCompare(a.json.createdAt));\n  return list.slice(0, 1);\n}\n\nreturn list;"
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000015",
+      "name": "List all the work",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2",
+              "leftValue": "={{ $json.createdAt }}",
+              "rightValue": "={{ $('Click to test').isExecuted ? '2000-01-01T00:00:00Z' : '2026-12-25T00:00:00Z' }}",
+              "operator": {
+                "type": "dateTime",
+                "operation": "after"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000016",
+      "name": "Posted since setup",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $('Click to test').isExecuted ? 'test-' + $execution.id : $json.id }}",
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000017",
+      "name": "Skip already sent",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Change this address if you want the emails somewhere else.\nconst TO = 'your.email@example.com';\n\nconst base64 = (text) => Buffer.from(text, 'utf8').toString('base64');\n\n// Titles come from teachers, so we stop them from being read as HTML.\nconst safe = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n\n// Email subjects only allow plain letters, so accents and emoji are encoded in short pieces.\nconst encodeSubject = (text) => {\n  const pieces = [''];\n  for (const char of text.replace(/\\s+/g, ' ')) {\n    if (Buffer.byteLength(pieces.at(-1) + char) > 42) pieces.push('');\n    pieces[pieces.length - 1] += char;\n  }\n  return pieces.map((p) => '=?UTF-8?B?' + base64(p) + '?=').join('\\r\\n ');\n};\n\nreturn $input.all().map(({ json: work }) => {\n  const subject = (work.isTest ? '[TEST] ' : '') + '📌 ' + work.course + ': ' + work.title;\n  const html = [\n    '<div style=\"font-family:Arial,sans-serif;font-size:16px;line-height:1.5\">',\n    work.isTest ? '<p><b>This is a test:</b> old work, sent again.</p>' : '',\n    '<p style=\"color:#555;margin:0\">New work in ' + safe(work.course) + '</p>',\n    '<h2 style=\"margin:4px 0 12px\">' + safe(work.title) + '</h2>',\n    '<p>⏰ <b>Due:</b> ' + safe(work.due) + '</p>',\n    '<p><a href=\"' + safe(work.link) + '\">Open in Google Classroom</a></p>',\n    '</div>',\n  ].join('\\n');\n\n  const email = [\n    'To: ' + TO,\n    'Subject: ' + encodeSubject(subject),\n    'MIME-Version: 1.0',\n    'Content-Type: text/html; charset=\"UTF-8\"',\n    'Content-Transfer-Encoding: base64',\n    '',\n    base64(html).replace(/.{76}/g, '$&\\r\\n'),\n  ].join('\\r\\n');\n\n  // Gmail wants the whole email in one \"base64url\" text called raw.\n  return { json: { subject, raw: Buffer.from(email, 'utf8').toString('base64url') } };\n});"
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000070",
+      "name": "Write the email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "keypair",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "raw",
+              "value": "={{ $json.raw }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a3000000-0000-4a00-8a00-000000000071",
+      "name": "Send with Gmail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Click to test": {
+      "main": [
+        [
+          {
+            "node": "List my courses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 minutes": {
+      "main": [
+        [
+          {
+            "node": "List my courses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List my courses": {
+      "main": [
+        [
+          {
+            "node": "One item per course",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per course": {
+      "main": [
+        [
+          {
+            "node": "Only this school year",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only this school year": {
+      "main": [
+        [
+          {
+            "node": "Get work to do",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get work to do": {
+      "main": [
+        [
+          {
+            "node": "List all the work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Posted since setup": {
+      "main": [
+        [
+          {
+            "node": "Skip already sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip already sent": {
+      "main": [
+        [
+          {
+            "node": "Write the email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List all the work": {
+      "main": [
+        [
+          {
+            "node": "Posted since setup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the email": {
+      "main": [
+        [
+          {
+            "node": "Send with Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Tunis"
+  }
+}
