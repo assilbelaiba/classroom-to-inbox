@@ -46,7 +46,7 @@ Some details:
 This is a first version, tested on my own PC with n8n 2.49.9.
 
 - The timers start when you publish the workflows in n8n, and only run while your computer and n8n are on.
-- The course summary has been tested with its timer. The alert has only been tested by hand.
+- Both timers have been tested. The alert email itself was tested by hand, because no new work was posted during the test.
 - It summarises PDFs posted as class materials, not PowerPoint or Word files, or files attached to assignments.
 - AI summaries can contain mistakes. Check them against the course.
 
